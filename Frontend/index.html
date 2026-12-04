@@ -23,11 +23,13 @@
             const [twilioNumber, setTwilioNumber] = useState("Loading...");
             const [copied, setCopied] = useState(false);
             const [transcript, setTranscript] = useState([]);
-            const activeCallSidRef = useRef(null);
+            const isReloadingRef = useRef(false);
 
-            // Fetch Twilio inbound number & listen only for NEW incoming customer calls
+            // Fetch Twilio inbound number & listen for incoming customer calls
             useEffect(() => {
                 const fetchActiveCall = async () => {
+                    if (isReloadingRef.current) return;
+
                     try {
                         const res = await fetch(`${TWILIO_SERVER_URL}/twilio/active-call`);
                         const data = await res.json();
@@ -36,40 +38,23 @@
                             setTwilioNumber(data.twilio_number);
                         }
 
-                        if (!data.call_sid || !data.messages || data.messages.length === 0) {
-                            return;
-                        }
+                        if (data.call_sid && data.messages && data.messages.length > 0) {
+                            setTranscript(data.messages);
 
-                        const dismissedSid = sessionStorage.getItem("dismissedCallSid");
+                            const latestReply = [...data.messages]
+                                .reverse()
+                                .find((m) => m.sender === "agent" || m.sender === "system");
+                            if (latestReply) {
+                                setAiResponse(latestReply.text);
+                            }
 
-                        // Skip calls that already completed and triggered a reload
-                        if (dismissedSid === data.call_sid) {
-                            return;
-                        }
-
-                        // If a call was already completed before this page opened, ignore it
-                        if (data.completed && activeCallSidRef.current !== data.call_sid) {
-                            sessionStorage.setItem("dismissedCallSid", data.call_sid);
-                            return;
-                        }
-
-                        // Track this live call
-                        activeCallSidRef.current = data.call_sid;
-                        setTranscript(data.messages);
-
-                        const latestReply = [...data.messages]
-                            .reverse()
-                            .find((m) => m.sender === "agent" || m.sender === "system");
-                        if (latestReply) {
-                            setAiResponse(latestReply.text);
-                        }
-
-                        // Auto-reload once when the live call finishes
-                        if (data.completed) {
-                            sessionStorage.setItem("dismissedCallSid", data.call_sid);
-                            setTimeout(() => {
-                                window.location.reload();
-                            }, 2500);
+                            if (data.completed && !isReloadingRef.current) {
+                                isReloadingRef.current = true;
+                                await fetch(`${TWILIO_SERVER_URL}/twilio/clear-call`, { method: "POST" });
+                                setTimeout(() => {
+                                    window.location.reload();
+                                }, 2500);
+                            }
                         }
                     } catch (err) {
                         setTwilioNumber("Voice service unavailable");
@@ -88,7 +73,6 @@
                     return;
                 }
 
-                // Clear any displayed call transcript so text responses stay visible
                 setTranscript([]);
 
                 try {
@@ -97,19 +81,24 @@
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ message }),
                     });
+                    if (!response.ok) {
+                        setAiResponse(`Server returned error ${response.status}. Check Render logs for details.`);
+                        return;
+                    }
                     const result = await response.json();
 
                     setAiResponse(result.message);
                     if (result.status === "missing_info" || result.status === "completed") {
                         setUserRequest("");
                     }
-                    if (result.status === "completed") {
+                    if (result.status === "completed" && !isReloadingRef.current) {
+                        isReloadingRef.current = true;
                         setTimeout(() => {
                             window.location.reload();
                         }, 2000);
                     }
                 } catch (error) {
-                    setAiResponse("Unable to connect to the server.");
+                    setAiResponse(`Request failed: ${error.message}`);
                 }
             };
 

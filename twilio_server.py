@@ -32,7 +32,7 @@ latest_call_sid = None
 
 @app.after_request
 def add_cors_headers(response):
-    """Required so React on port 5000 can communicate with port 5001."""
+    """Allows frontend polling across origins."""
     response.headers["Access-Control-Allow-Origin"] = "*"
     response.headers["Access-Control-Allow-Headers"] = "Content-Type"
     response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
@@ -128,6 +128,14 @@ def get_active_inbound_call():
         "messages": data["messages"],
         "completed": data["completed"],
     })
+
+
+@app.route("/clear-call", methods=["POST"])
+def clear_completed_call():
+    """Clears the completed call pointer once the dashboard acknowledges it."""
+    global latest_call_sid
+    latest_call_sid = None
+    return jsonify({"status": "cleared"})
 
 
 @app.route("/voice", methods=["POST"])
