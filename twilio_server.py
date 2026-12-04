@@ -110,7 +110,7 @@ def health_check():
     })
 
 
-@app.route("/twilio/active-call", methods=["GET"])
+@app.route("/active-call", methods=["GET"])
 def get_active_inbound_call():
     """Returns Twilio number and live transcript of the latest inbound customer call."""
     if not latest_call_sid or latest_call_sid not in call_transcripts:
@@ -130,7 +130,7 @@ def get_active_inbound_call():
     })
 
 
-@app.route("/twilio/voice", methods=["POST"])
+@app.route("/voice", methods=["POST"])
 def twilio_voice():
     """Multi-turn TwiML speech webhook for incoming customer calls."""
     call_sid = request.form.get("CallSid", "unknown")
