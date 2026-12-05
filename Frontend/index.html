@@ -5,94 +5,199 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>VoiceBook AI - Dashboard</title>
     <link rel="stylesheet" href="style.css">
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
 </head>
 <body>
-    <header>
-        <h2>VoiceBook AI</h2>
-        <p>Appointment Dashboard</p>
-    </header>
-    <main>
-        <h1>Welcome!</h1>
-        <p class="subtitle">
-            How can we help you today?
-        </p>
-        <div class="dashboard">
-            <section class="calendar-box">
-                <h2>Business Calendar</h2>
-                <p>View our available appointments.</p>
-                <div class="google-calendar">
-                    <iframe
-                        id="businessCalendar"
-                        width="100%"
-                        height="600"
-                        frameborder="0">
-                    </iframe>
-                </div>
-            </section>
-            <section class="request-box">
-                <h2>How can I assist you today?</h2>
-                <p>
-                    Tell us what appointment you would like to book, reschedule or cancel.
-                </p>
-                <textarea
-                id="userRequest"
-                placeholder="Example: I want to book an appointment for tomorrow at 11 AM..."></textarea>
-                <button id="sendButton">Send Request</button>
+    <div id="root"></div>
 
-                <div class="response-box">
-                    <h3>VoiceBook AI Response</h3>
-                    <p id="aiResponse">
-                        The assistant's response appears here.
-                    </p>
-                </div>
-            </section>
-        </div>
-    </main>
     <script src="config.js"></script>
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+        const TWILIO_SERVER_URL = "";
 
-<script>
-    document.getElementById("businessCalendar").src = calendarURL;
+        function VoiceBookDashboard() {
+            const [userRequest, setUserRequest] = useState("");
+            const [aiResponse, setAiResponse] = useState("The assistant's response appears here.");
+            const [twilioNumber, setTwilioNumber] = useState("Loading...");
+            const [copied, setCopied] = useState(false);
+            const [transcript, setTranscript] = useState([]);
+            const isReloadingRef = useRef(false);
 
-    const sendButton = document.getElementById("sendButton");
-    const userRequest = document.getElementById("userRequest");
-    const aiResponse = document.getElementById("aiResponse");
+            // Fetch Twilio inbound number & listen for incoming customer calls
+            useEffect(() => {
+                const fetchActiveCall = async () => {
+                    if (isReloadingRef.current) return;
 
-    sendButton.addEventListener("click", async function() {
+                    try {
+                        const res = await fetch(`${TWILIO_SERVER_URL}/twilio/active-call`);
+                        const data = await res.json();
 
-        const message = userRequest.value.trim();
+                        if (data.twilio_number) {
+                            setTwilioNumber(data.twilio_number);
+                        }
 
-        if (message === "") {
-            aiResponse.textContent = "Please enter your appointment request.";
-            return;
+                        if (data.call_sid && data.messages && data.messages.length > 0) {
+                            setTranscript(data.messages);
+
+                            const latestReply = [...data.messages]
+                                .reverse()
+                                .find((m) => m.sender === "agent" || m.sender === "system");
+                            if (latestReply) {
+                                setAiResponse(latestReply.text);
+                            }
+
+                            if (data.completed && !isReloadingRef.current) {
+                                isReloadingRef.current = true;
+                                await fetch(`${TWILIO_SERVER_URL}/twilio/clear-call`, { method: "POST" });
+                                setTimeout(() => {
+                                    window.location.reload();
+                                }, 2500);
+                            }
+                        }
+                    } catch (err) {
+                        setTwilioNumber("Voice service unavailable");
+                    }
+                };
+
+                fetchActiveCall();
+                const timer = setInterval(fetchActiveCall, 1500);
+                return () => clearInterval(timer);
+            }, []);
+
+            const handleTextSubmit = async () => {
+                const message = userRequest.trim();
+                if (!message) {
+                    setAiResponse("Please enter your appointment request.");
+                    return;
+                }
+
+                setTranscript([]);
+
+                try {
+                    const response = await fetch("/api/request", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ message }),
+                    });
+                    if (!response.ok) {
+                        setAiResponse(`Server returned error ${response.status}. Check Render logs for details.`);
+                        return;
+                    }
+                    const result = await response.json();
+
+                    setAiResponse(result.message);
+                    if (result.status === "missing_info" || result.status === "completed") {
+                        setUserRequest("");
+                    }
+                    if (result.status === "completed" && !isReloadingRef.current) {
+                        isReloadingRef.current = true;
+                        setTimeout(() => {
+                            window.location.reload();
+                        }, 2000);
+                    }
+                } catch (error) {
+                    setAiResponse(`Request failed: ${error.message}`);
+                }
+            };
+
+            const handleCopyNumber = () => {
+                if (!twilioNumber.startsWith("+")) return;
+                navigator.clipboard.writeText(twilioNumber);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 2000);
+            };
+
+            return (
+                <>
+                    <header>
+                        <h2>VoiceBook AI</h2>
+                        <p>Appointment Dashboard</p>
+                    </header>
+
+                    <main>
+                        <h1>Welcome!</h1>
+                        <p className="subtitle">How can we help you today?</p>
+
+                        <div className="dashboard">
+                            <section className="calendar-box">
+                                <h2>Business Calendar</h2>
+                                <p>View our available appointments.</p>
+                                <div className="google-calendar">
+                                    <iframe
+                                        src={calendarURL}
+                                        width="100%"
+                                        height="600"
+                                        frameBorder="0"
+                                    />
+                                </div>
+                            </section>
+
+                            <section className="request-box">
+                                <h2>How can I assist you today?</h2>
+                                <p>Tell us what appointment you would like to book, reschedule or cancel.</p>
+
+                                <textarea
+                                    value={userRequest}
+                                    onChange={(e) => setUserRequest(e.target.value)}
+                                    placeholder="Example: I want to book an appointment for tomorrow at 11 AM..."
+                                />
+                                <button onClick={handleTextSubmit}>Send Request</button>
+
+                                <div className="call-section">
+                                    <p className="call-label">Or call our Voice Assistant directly:</p>
+                                    <div className="inbound-number-card">
+                                        <a href={`tel:${twilioNumber}`} className="twilio-phone-link">
+                                            {twilioNumber}
+                                        </a>
+                                        <button
+                                            type="button"
+                                            className="copy-number-btn"
+                                            onClick={handleCopyNumber}
+                                        >
+                                            {copied ? "Copied!" : "Copy Number"}
+                                        </button>
+                                    </div>
+                                    <p className="call-hint">
+                                        Dial this number from your phone—live responses will appear below.
+                                    </p>
+                                </div>
+
+                                <div className="response-box">
+                                    <h3>VoiceBook AI Response</h3>
+                                    <p>{aiResponse}</p>
+
+                                    {transcript.length > 0 && (
+                                        <div className="voice-transcript">
+                                            {transcript.map((item, idx) => (
+                                                <div
+                                                    key={idx}
+                                                    className={`transcript-line transcript-${item.sender}`}
+                                                >
+                                                    <strong>
+                                                        {item.sender === "user"
+                                                            ? "You"
+                                                            : item.sender === "agent"
+                                                            ? "VoiceBook AI"
+                                                            : "Status"}
+                                                        :
+                                                    </strong>{" "}
+                                                    {item.text}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            </section>
+                        </div>
+                    </main>
+                </>
+            );
         }
 
-        try {
-            const response = await fetch("/api/request", {
-                method: "POST",
-                headers: {
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify({
-                    message: message
-                })
-            });
-
-            const result = await response.json();
-
-            aiResponse.textContent = result.message;
-
-            if (result.status === "missing_info") {
-                userRequest.value = "";
-            }
-            else if (result.status === "completed") {
-                userRequest.value = "";
-            }
-
-        } catch (error) {
-            aiResponse.textContent = "Unable to connect to the server.";
-            console.error(error);
-        }
-    });
-</script>
+        const root = ReactDOM.createRoot(document.getElementById("root"));
+        root.render(<VoiceBookDashboard />);
+    </script>
 </body>
 </html>
