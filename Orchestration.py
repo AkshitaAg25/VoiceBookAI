@@ -60,8 +60,11 @@ def execute_appointment(details):
             f"{appointment_date} {details['time']}",
                 "%Y-%m-%d %H:%M"
             ).replace(tzinfo=ZoneInfo("Asia/Kolkata"))
-        calendartest.check_event(service,calendar_id, target_date)
-        return "Your appointment check has been completed."
+        event=calendartest.check_event(service,calendar_id, target_date)
+        if not event:
+            return "No appointment on this slot."
+        else:
+            return "Your appointment check has been completed."
 
     elif(task=="reschedule"):
         target_date=details["existing_date"]
